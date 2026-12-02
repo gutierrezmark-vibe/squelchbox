@@ -120,33 +120,8 @@ struct FXRack: View {
                     Knob(box: model.p(SQP_PCF_DECAY), label: "DECAY", size: 28)
                 }
             }
-            PanelBox(title: "COMP", color: Theme.fx) {
-                HStack(spacing: 10) {
-                    FXTitle(name: "COMPRESSOR", box: model.p(SQP_COMP_ON))
-                    Spacer()
-                    VStack(spacing: 2) {
-                        GeometryReader { g in
-                            ZStack(alignment: .trailing) {
-                                RoundedRectangle(cornerRadius: 2).fill(Color.black.opacity(0.6))
-                                RoundedRectangle(cornerRadius: 2).fill(Color.orange).frame(width: g.size.width * CGFloat(min(1, -ph.compGR / 24)))
-                            }
-                        }.frame(width: 70, height: 6)
-                        Text(String(format: "GR %.1f dB", ph.compGR)).font(.system(size: 8, design: .monospaced)).foregroundColor(Theme.dim)
-                    }
-                    Knob(box: model.p(SQP_COMP_THRESH), label: "THRESH", size: 30) { v in String(format: "%.0fdB", -42 + v * 42) }
-                    Knob(box: model.p(SQP_COMP_RATIO), label: "RATIO", size: 30) { v in String(format: "%.1f:1", 1 + v * v * 19) }
-                }
-            }
-            PanelBox(title: "DELAY", color: Theme.fx) {
-                HStack(spacing: 8) {
-                    FXTitle(name: "DELAY", box: model.p(SQP_DLY_ON))
-                    Spacer()
-                    StepsControl(box: model.p(SQP_DLY_STEPS))
-                    ModeSwitch(box: model.p(SQP_DLY_TRIP), a: "1/16", b: "1/8T")
-                    Knob(box: model.p(SQP_DLY_FB), label: "F.BACK", size: 30)
-                    Knob(box: model.p(SQP_DLY_PAN), label: "PAN", size: 30)
-                }
-            }
+            CompressorPanel(ph: ph)
+            DelayPanel(ph: ph)
         }
     }
 }
@@ -170,7 +145,7 @@ struct ModeSwitch: View {
     }
     func seg(_ t: String, on: Bool, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
-            Text(t).font(.system(size: 9, weight: .bold)).padding(.horizontal, 5).padding(.vertical, 3)
+            Text(t).font(.system(size: 9, weight: .bold)).lineLimit(1).fixedSize().padding(.horizontal, 5).padding(.vertical, 3)
                 .background(on ? Theme.fx : Color.clear).foregroundColor(on ? .black : Theme.dim)
         }.buttonStyle(.plain)
     }

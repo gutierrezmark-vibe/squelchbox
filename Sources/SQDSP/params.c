@@ -63,6 +63,21 @@ static void init_info(void) {
     def(SQP_DLY_ON, "Delay On", 1, 2); def(SQP_DLY_STEPS, "Steps", 2.0f / 31.0f, 32); def(SQP_DLY_TRIP, "Triplet", 0, 2);
     def(SQP_DLY_FB, "Feedback", 0.35f, 0); def(SQP_DLY_PAN, "Pan", 0.5f, 0);
     def(SQP_MASTER, "Master", 0.8f, 0); def(SQP_SHUFFLE, "Shuffle", 0.0f, 0);
+    def(SQP_COMP_MAKEUP, "Makeup", 0.0f, 0);          // 0..+24 dB
+    def(SQP_COMP_ATTACK, "Attack", 0.566f, 0);        // 0.1 * 1000^v ms  (default 5 ms)
+    def(SQP_COMP_RELEASE, "Release", 0.458f, 0);      // 20 * 50^v ms     (default 120 ms)
+    def(SQP_DLY_MODE, "Sync/Free", 0, 2);
+    def(SQP_DLY_MS, "Time", 0.78f, 0);                // 2000^v ms        (default 375 ms)
+    def(SQP_DLY_DOTTED, "Dotted", 0, 2);
+    def(SQP_DLY_PINGPONG, "Ping-Pong", 0, 2);
+    def(SQP_DLY_SPREAD, "Spread", 0.2f, 0);
+    def(SQP_DLY_LOWCUT, "Low Cut", 0.0f, 0);          // 20 * 50^v Hz
+    def(SQP_DLY_HICUT, "High Cut", 1.0f, 0);          // 1000 * 20^v Hz
+    def(SQP_DLY_DRIVE, "Drive", 0.0f, 0);
+    def(SQP_DLY_MOD, "Mod", 0.0f, 0);
+    def(SQP_DLY_RATE, "Rate", 0.3f, 0);               // 0.05 * 160^v Hz
+    def(SQP_DLY_RETURN, "Return", 0.6667f, 0);        // x1.5 -> 1.0 at default
+    def(SQP_DLY_DUCK, "Duck", 0.0f, 0);
     g_init = 1;
 }
 

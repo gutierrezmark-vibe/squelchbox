@@ -13,7 +13,7 @@ extern "C" {
 #define SQ_NSTEP 16
 #define SQ_NDRUM 12
 #define SQ_MAXBARS 512
-#define SQ_NPARAM 128
+#define SQ_NPARAM 160
 #define SQ_NPCF 54
 
 // synth step flags
@@ -58,6 +58,14 @@ enum {
     SQP_COMP_ON = 114, SQP_COMP_THRESH, SQP_COMP_RATIO, SQP_COMP_MASTER,
     SQP_DLY_ON = 118, SQP_DLY_STEPS, SQP_DLY_TRIP, SQP_DLY_FB, SQP_DLY_PAN,
     SQP_MASTER = 123, SQP_SHUFFLE = 124,
+
+    // compressor extras
+    SQP_COMP_MAKEUP = 128, SQP_COMP_ATTACK, SQP_COMP_RELEASE,
+    // delay extras
+    SQP_DLY_MODE = 132,      // 0 = tempo sync, 1 = free (ms)
+    SQP_DLY_MS, SQP_DLY_DOTTED, SQP_DLY_PINGPONG, SQP_DLY_SPREAD,
+    SQP_DLY_LOWCUT, SQP_DLY_HICUT, SQP_DLY_DRIVE, SQP_DLY_MOD, SQP_DLY_RATE,
+    SQP_DLY_RETURN, SQP_DLY_DUCK,   // 132..143
 };
 
 typedef struct {
@@ -99,7 +107,12 @@ typedef struct {
     int curPat[SQ_NSEC];
     int queuedPat[SQ_NSEC];   // -3 = none
     float peak[SQ_NSEC + 1][2];  // sections (mono in [0]) + master L/R
-    float compGR;             // dB of gain reduction (<= 0)
+    float compGR;             // dB of gain reduction this block (<= 0)
+    float compInDb;           // detector level this block (dBFS, -120 when idle)
+    float compOutDb;          // in + GR + makeup
+    int compTarget;           // -1 none, 0..3 section, 4 master
+    float dlyPeak;            // delay return peak (linear)
+    float dlyTimeMs;          // current left delay time
     float pcfEnv;
     double bpm;
     int extSync;

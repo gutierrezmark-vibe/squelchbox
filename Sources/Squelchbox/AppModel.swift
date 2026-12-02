@@ -39,6 +39,13 @@ final class Playhead: ObservableObject {
     @Published var bar = 0
     @Published var meters = [Float](repeating: 0, count: 10)
     @Published var compGR: Float = 0
+    @Published var compIn: Float = -120
+    @Published var compOut: Float = -120
+    @Published var compTarget = -1
+    @Published var grHistory = [Float](repeating: 0, count: 120)
+    @Published var inHistory = [Float](repeating: -120, count: 120)
+    @Published var dlyPeak: Float = 0
+    @Published var dlyMs: Float = 0
     @Published var pcfEnv: Float = 0
     @Published var midiActivity = false
     @Published var bpm: Double = 130
@@ -118,6 +125,8 @@ final class AppModel: ObservableObject {
         case 20..<48: sec = "DR8 "
         case 48..<80: sec = "DR9 "
         case 80..<104: sec = Part(rawValue: (id - 80) / 6)!.short + " "
+        case SQP_COMP_THRESH...SQP_COMP_MASTER, SQP_COMP_MAKEUP...SQP_COMP_RELEASE: sec = "Comp "
+        case SQP_DLY_ON...SQP_DLY_PAN, SQP_DLY_MODE...SQP_DLY_DUCK: sec = "Delay "
         default: sec = ""
         }
         return sec + params[id].name
@@ -139,7 +148,15 @@ final class AppModel: ObservableObject {
         if ph.bar != Int(s.bar) { ph.bar = Int(s.bar) }
         let pk = s.peak
         ph.meters = [pk.0.0, pk.1.0, pk.2.0, pk.3.0, pk.4.0, pk.4.1, 0, 0, 0, 0]
-        ph.compGR = s.compGR
+        // compressor ballistics for display: fast attack, ~20 dB/s fall
+        ph.compGR = s.compGR < ph.compGR ? s.compGR : min(0, ph.compGR + max(0.7, (s.compGR - ph.compGR) * 0.25))
+        ph.compIn = s.compInDb > ph.compIn ? s.compInDb : max(-120, ph.compIn - 0.7)
+        ph.compOut = s.compOutDb > ph.compOut ? s.compOutDb : max(-120, ph.compOut - 0.7)
+        if ph.compTarget != Int(s.compTarget) { ph.compTarget = Int(s.compTarget) }
+        ph.grHistory.removeFirst(); ph.grHistory.append(s.compGR)
+        ph.inHistory.removeFirst(); ph.inHistory.append(s.compInDb)
+        ph.dlyPeak = s.dlyPeak
+        ph.dlyMs = s.dlyTimeMs
         ph.pcfEnv = s.pcfEnv
         let act = midi.releaseStaleTouches()
         if act != ph.midiActivity { ph.midiActivity = act }

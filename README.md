@@ -20,6 +20,12 @@ Needs only the Xcode Command Line Tools (Swift 6.x, macOS 14+).
   hats, crash, ride), accent row, per-step accent and flams on Unit 9 (⇧-click accent, ⌥-click or FLAM for flams).
 - 4 banks × 8 patterns per section, 1–16 steps, per-section shuffle, queued pattern changes.
 - **Mixer** with Dist/PCF/Comp routing, delay sends, pan, mute/solo, meters. **PCF** with 54 preset envelope patterns.
+- **Compressor** (insert on one section or the master): threshold, ratio, attack, release, **makeup gain** (0–24 dB,
+  with an AUTO button that matches the recent average gain reduction), 6 dB soft knee. Display: transfer curve with
+  the live operating point, IN / GR / OUT meters with dB scales and peak hold, and a 4-second gain-reduction history.
+- **Delay** (send): tempo-synced (steps × 1/16, 1/8 triplet or dotted 1/16) or free time up to 2 s, ping-pong, stereo
+  spread, low cut / high cut and drive inside the feedback loop, tape-style modulation (depth + rate), ducking under
+  the dry signal, return level and pan. An echo timeline shows every repeat and its level per channel.
 - **Song mode**: record pattern changes and knob moves in real time; arranger grid; loop; insert/delete bars.
 - Undo/redo, copy/paste patterns, shift, transpose, random/alter (mutate), session autosave.
 

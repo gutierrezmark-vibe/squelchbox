@@ -230,8 +230,12 @@ struct SQEngine {
     float distLP[SQ_NSEC];
     // comp
     float compEnv, compGain;
+    float cAtt, cRel, cMakeup, cT, cR;         // per-block compressor coefficients
+    float cInMax, cGRmin;                        // per-block metering
     // delay
-    float *dbuf; int dlen, dw; float dTime;
+    float *dbufL, *dbufR; int dlen, dw; float dTime, dTimeR;
+    SVF dHP[2], dLP[2];
+    double dLfo; float duckEnv; float dlyPeak;
     // ext sync
     int tickCount, firstTick; double samplesSinceTick, spt;
     double sampleClock;
@@ -242,6 +246,7 @@ struct SQEngine {
     // meters
     float peak[SQ_NSEC + 1][2];
     float compGRdb;
+    int compTarget;
     SQStatus status;
 };
 
@@ -307,18 +312,23 @@ void sq_reset_runtime(SQEngine *e) {
     e->pcfTick = 0; e->pcfCounter = 0; e->pcfEnv = 0; e->pcfTarget = 0; e->pcfAttacking = 0;
     memset(&e->pcfF, 0, sizeof e->pcfF);
     e->compEnv = 0; e->compGain = 1;
-    if (e->dbuf) memset(e->dbuf, 0, sizeof(float) * (size_t)e->dlen);
-    e->dw = 0; e->dTime = -1;
+    if (e->dbufL) memset(e->dbufL, 0, sizeof(float) * (size_t)e->dlen);
+    if (e->dbufR) memset(e->dbufR, 0, sizeof(float) * (size_t)e->dlen);
+    e->dw = 0; e->dTime = -1; e->dTimeR = -1;
+    memset(e->dHP, 0, sizeof e->dHP); memset(e->dLP, 0, sizeof e->dLP);
+    e->dLfo = 0; e->duckEnv = 0; e->dlyPeak = 0;
+    e->cInMax = -120.f; e->cGRmin = 0.f; e->compTarget = -1;
     e->tickCount = 0; e->firstTick = 0; e->samplesSinceTick = 0; e->spt = 0;
     memset(e->peak, 0, sizeof e->peak);
 }
 
 void sq_set_sample_rate(SQEngine *e, double sr) {
     e->sr = sr;
-    free(e->dbuf);
+    free(e->dbufL); free(e->dbufR);
     e->dlen = (int)(sr * 24.0) + 4;
-    e->dbuf = (float *)calloc((size_t)e->dlen, sizeof(float));
-    e->dw = 0; e->dTime = -1;
+    e->dbufL = (float *)calloc((size_t)e->dlen, sizeof(float));
+    e->dbufR = (float *)calloc((size_t)e->dlen, sizeof(float));
+    e->dw = 0; e->dTime = -1; e->dTimeR = -1;
 }
 
 SQEngine *sq_create(double sr) {
@@ -332,7 +342,7 @@ SQEngine *sq_create(double sr) {
     return e;
 }
 
-void sq_destroy(SQEngine *e) { if (!e) return; free(e->dbuf); free(e); }
+void sq_destroy(SQEngine *e) { if (!e) return; free(e->dbufL); free(e->dbufR); free(e); }
 SQState *sq_state(SQEngine *e) { return &e->st; }
 void sq_copy_state(SQEngine *dst, const SQEngine *src) { memcpy(&dst->st, &src->st, sizeof(SQState)); }
 void sq_stem_mask(SQEngine *e, int mask) { e->stemMask = mask; }
@@ -937,18 +947,45 @@ static inline float pcf_proc(SQEngine *e, float x) {
     return PI_(e, SQP_PCF_MODE) ? o.bp * (0.8f + k * 0.5f) : o.lp;
 }
 
-static inline float comp_gain(SQEngine *e, float level) {
+// Feed-forward peak compressor with soft knee; attack/release/makeup are set once per block.
+static void comp_setup(SQEngine *e) {
     float sr = (float)e->sr;
-    float att = 1.f - expf(-1.f / (0.003f * sr)), rel = 1.f - expf(-1.f / (0.12f * sr));
-    e->compEnv += (level - e->compEnv) * (level > e->compEnv ? att : rel);
+    float atkMs = 0.1f * powf(1000.f, P(e, SQP_COMP_ATTACK));
+    float relMs = 20.f * powf(50.f, P(e, SQP_COMP_RELEASE));
+    e->cAtt = 1.f - expf(-1.f / (atkMs * 0.001f * sr));
+    e->cRel = 1.f - expf(-1.f / (relMs * 0.001f * sr));
+    e->cT = -42.f + P(e, SQP_COMP_THRESH) * 42.f;
+    e->cR = 1.f + P(e, SQP_COMP_RATIO) * P(e, SQP_COMP_RATIO) * 19.f;
+    e->cMakeup = powf(10.f, P(e, SQP_COMP_MAKEUP) * 24.f / 20.f);
+}
+
+static inline float comp_gain(SQEngine *e, float level) {
+    e->compEnv += (level - e->compEnv) * (level > e->compEnv ? e->cAtt : e->cRel);
     float db = 20.f * log10f(e->compEnv + 1e-9f);
-    float T = -42.f + P(e, SQP_COMP_THRESH) * 42.f;
-    float R = 1.f + P(e, SQP_COMP_RATIO) * P(e, SQP_COMP_RATIO) * 19.f;
-    float gr = db > T ? (T + (db - T) / R - db) : 0.f;
-    e->compGRdb = gr < e->compGRdb ? gr : e->compGRdb * 0.9995f + gr * 0.0005f;
+    const float knee = 6.f;
+    float over = db - e->cT, slope = 1.f / e->cR - 1.f, gr;
+    if (2.f * over < -knee) gr = 0.f;
+    else if (2.f * fabsf(over) <= knee) { float t = over + knee * 0.5f; gr = slope * t * t / (2.f * knee); }
+    else gr = slope * over;
+    if (db > e->cInMax) e->cInMax = db;
+    if (gr < e->cGRmin) e->cGRmin = gr;
     float g = powf(10.f, gr / 20.f);
-    e->compGain += (g - e->compGain) * 0.2f;
-    return e->compGain;
+    e->compGain += (g - e->compGain) * 0.35f;
+    return e->compGain * e->cMakeup;
+}
+
+static inline float dly_shape(SQEngine *e, int ch, float x, float gHP, float gLP, float dg) {
+    x = svf_tick(&e->dHP[ch], x, gHP, 1.4142f).hp;
+    x = svf_tick(&e->dLP[ch], x, gLP, 1.4142f).lp;
+    return tanhf(x * dg) / dg;
+}
+
+static inline float dly_read(const float *buf, int len, int w, float delay) {
+    float rp = (float)w - delay;
+    while (rp < 0) rp += (float)len;
+    int i0 = (int)rp; float fr = rp - (float)i0; int i1 = i0 + 1; if (i1 >= len) i1 = 0;
+    if (i0 >= len) i0 -= len;
+    return buf[i0] * (1.f - fr) + buf[i1] * fr;
 }
 
 // ---------------- render ----------------
@@ -993,15 +1030,36 @@ void sq_render(SQEngine *e, float *L, float *R, int frames) {
         if (compOn && !compMaster && compSec < 0 && PI_(e, b + SQM_COMP)) compSec = k;
     }
     int dlyOn = PI_(e, SQP_DLY_ON);
-    float dTarget = (float)((PI_(e, SQP_DLY_STEPS) + 1) * e->sps * (PI_(e, SQP_DLY_TRIP) ? 4.0 / 3.0 : 1.0));
-    if (dTarget > (float)(e->dlen - 4)) dTarget = (float)(e->dlen - 4);
+    float dTarget;
+    if (PI_(e, SQP_DLY_MODE)) dTarget = 0.001f * powf(2000.f, P(e, SQP_DLY_MS)) * sr;
+    else {
+        double mult = PI_(e, SQP_DLY_TRIP) ? 4.0 / 3.0 : (PI_(e, SQP_DLY_DOTTED) ? 1.5 : 1.0);
+        dTarget = (float)((PI_(e, SQP_DLY_STEPS) + 1) * e->sps * mult);
+    }
+    float maxD = (float)(e->dlen - 4) - 0.01f * sr;
+    int pingpong = PI_(e, SQP_DLY_PINGPONG);
+    float spread = P(e, SQP_DLY_SPREAD);
+    if (dTarget < 16.f) dTarget = 16.f;
+    if (dTarget > maxD / 1.13f) dTarget = maxD / 1.13f;
+    float dTargetR = pingpong ? dTarget : dTarget * (1.f + 0.12f * spread);
     if (e->dTime < 0) e->dTime = dTarget;
+    if (e->dTimeR < 0) e->dTimeR = dTargetR;
     float fb = P(e, SQP_DLY_FB);
+    float gHP = svf_g(20.f * powf(50.f, P(e, SQP_DLY_LOWCUT)), sr);
+    float gLP = svf_g(1000.f * powf(20.f, P(e, SQP_DLY_HICUT)), sr);
+    float dg = 1.f + P(e, SQP_DLY_DRIVE) * 7.f;
+    float modDepth = P(e, SQP_DLY_MOD) * 0.005f * sr;
+    float lfoInc = 0.05f * powf(160.f, P(e, SQP_DLY_RATE)) / sr;
+    float ret = P(e, SQP_DLY_RETURN) * 1.5f;
+    float duck = P(e, SQP_DLY_DUCK);
+    float duckAtt = 1.f - expf(-1.f / (0.005f * sr)), duckRel = 1.f - expf(-1.f / (0.25f * sr));
+    float blockDly = 0;
+    comp_setup(e);
+    e->cInMax = -120.f; e->cGRmin = 0.f;
     float dpan = P(e, SQP_DLY_PAN);
     float dL = cosf(dpan * PI_F * 0.5f) * 1.4142f, dR = sinf(dpan * PI_F * 0.5f) * 1.4142f;
     float master = P(e, SQP_MASTER); master = master * master * 1.3f;
     float blockPeak[SQ_NSEC + 1][2]; memset(blockPeak, 0, sizeof blockPeak);
-    e->compGRdb = e->compGRdb * 0.98f;
 
     for (int n = 0; n < frames; n++) {
         if (e->playing && !e->extSync) {
@@ -1043,14 +1101,27 @@ void sq_render(SQEngine *e, float *L, float *R, int frames) {
         if (pcfSec < 0 && pcfOn) pcf_proc(e, 0.f);   // keep envelope running
         // delay
         e->dTime += (dTarget - e->dTime) * 0.0004f;
-        float rp = (float)e->dw - e->dTime;
-        while (rp < 0) rp += (float)e->dlen;
-        int i0 = (int)rp; float fr = rp - (float)i0; int i1 = i0 + 1; if (i1 >= e->dlen) i1 = 0;
-        float dout = e->dbuf[i0] * (1.f - fr) + e->dbuf[i1] * fr;
-        float din = (dlyOn ? dsend : 0.f) + dout * fb * 0.98f;
-        e->dbuf[e->dw] = tanhf(din * 0.9f) / 0.9f;
+        e->dTimeR += (dTargetR - e->dTimeR) * 0.0004f;
+        e->dLfo += lfoInc; if (e->dLfo >= 1.0) e->dLfo -= 1.0;
+        float ph = (float)e->dLfo * TWO_PI_F;
+        float tapL = dly_read(e->dbufL, e->dlen, e->dw, e->dTime + modDepth * (0.5f + 0.5f * sinf(ph)));
+        float tapR = dly_read(e->dbufR, e->dlen, e->dw, e->dTimeR + modDepth * (0.5f + 0.5f * sinf(ph + 1.5708f)));
+        float in = dlyOn ? dsend : 0.f;
+        float inL, inR;
+        if (pingpong) { inL = in + tapR * fb; inR = tapL * fb; }
+        else { inL = in + tapL * fb; inR = in + tapR * fb; }
+        e->dbufL[e->dw] = dly_shape(e, 0, inL, gHP, gLP, dg);
+        e->dbufR[e->dw] = dly_shape(e, 1, inR, gHP, gLP, dg);
         if (++e->dw >= e->dlen) e->dw = 0;
-        if (dlyOn) { mixL += dout * dL; mixR += dout * dR; }
+        float ain = fabsf(in);
+        e->duckEnv += (ain - e->duckEnv) * (ain > e->duckEnv ? duckAtt : duckRel);
+        float wet = ret * (1.f - duck * fminf(1.f, e->duckEnv * 4.f));
+        if (dlyOn) {
+            float oL = tapL * wet, oR = tapR * wet;
+            mixL += oL * dL; mixR += oR * dR;
+            float pk = fmaxf(fabsf(oL), fabsf(oR));
+            if (pk > blockDly) blockDly = pk;
+        }
         if (compMaster) {
             float g = comp_gain(e, fmaxf(fabsf(mixL), fabsf(mixR)));
             mixL *= g; mixR *= g;
@@ -1077,5 +1148,13 @@ void sq_render(SQEngine *e, float *L, float *R, int frames) {
         st->pos[k] = p; st->curPat[k] = s->curPat[k]; st->queuedPat[k] = e->queued[k];
     }
     memcpy(st->peak, e->peak, sizeof st->peak);
-    st->compGR = e->compGRdb; st->pcfEnv = e->pcfEnv; st->bpm = s->bpm; st->extSync = e->extSync; st->songLen = s->songLen;
+    e->compTarget = compOn ? (compMaster ? 4 : compSec) : -1;
+    e->dlyPeak = blockDly > e->dlyPeak ? blockDly : e->dlyPeak * fall;
+    st->compGR = e->compTarget >= 0 ? e->cGRmin : 0.f;
+    st->compInDb = e->compTarget >= 0 ? e->cInMax : -120.f;
+    st->compOutDb = st->compInDb + st->compGR + P(e, SQP_COMP_MAKEUP) * 24.f;
+    st->compTarget = e->compTarget;
+    st->dlyPeak = e->dlyPeak;
+    st->dlyTimeMs = (float)(e->dTime / e->sr * 1000.0);
+    st->pcfEnv = e->pcfEnv; st->bpm = s->bpm; st->extSync = e->extSync; st->songLen = s->songLen;
 }

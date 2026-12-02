@@ -104,3 +104,37 @@ if CommandLine.arguments.contains("--diag") {
     for i in 0..<n { if !l[i].isFinite { bad = true }; pk = max(pk, abs(l[i])) }
     print("stress: finite=\(!bad) peak=\(pk)")
 }
+
+// ---- FX diagnostics: compressor makeup and stereo delay ----
+if CommandLine.arguments.contains("--fxtest") {
+    func run(_ setup: (SQCore) -> Void, seconds: Double = 6) -> (rmsL: Double, rmsR: Double, corr: Double, gr: Float, inDb: Float, outDb: Float) {
+        let c = SQCore(sampleRate: 48_000)
+        var r = SplitMix(seed: 7)
+        c.setDrumPattern(1, 0, PatternTools.randomGroove(&r, machine: 1, groove: .techno))
+        c.setSynthPattern(0, 0, PatternTools.randomAcid(&r, scale: ScaleSetting(enabled: true, root: 9, mask: Scales.all[1].mask)))
+        setup(c)
+        c.play()
+        let n = Int(48_000 * seconds), blk = 256
+        let l = UnsafeMutablePointer<Float>.allocate(capacity: n), rr = UnsafeMutablePointer<Float>.allocate(capacity: n)
+        var off = 0; var gr: Float = 0; var inDb: Float = -120; var outDb: Float = -120
+        while off < n { c.render(left: l + off, right: rr + off, frames: blk); off += blk
+            let s = c.status(); gr = min(gr, s.compGR); inDb = max(inDb, s.compInDb); outDb = max(outDb, s.compOutDb) }
+        var sl = 0.0, sr = 0.0, slr = 0.0
+        for i in n / 2..<n { sl += Double(l[i] * l[i]); sr += Double(rr[i] * rr[i]); slr += Double(l[i] * rr[i]) }
+        let m = Double(n / 2)
+        return ((sl / m).squareRoot(), (sr / m).squareRoot(), slr / (sl * sr).squareRoot(), gr, inDb, outDb)
+    }
+    func db(_ x: Double) -> String { String(format: "%6.1f dB", 20 * log10(max(x, 1e-9))) }
+    let dry = run { c in c.setParam(SQP_DLY_ON, 0) }
+    let comp0 = run { c in c.setParam(SQP_DLY_ON, 0); c.setParam(SQP_COMP_ON, 1); c.setParam(SQP_COMP_MASTER, 1); c.setParam(SQP_COMP_THRESH, 0.25); c.setParam(SQP_COMP_RATIO, 0.8) }
+    let comp12 = run { c in c.setParam(SQP_DLY_ON, 0); c.setParam(SQP_COMP_ON, 1); c.setParam(SQP_COMP_MASTER, 1); c.setParam(SQP_COMP_THRESH, 0.25); c.setParam(SQP_COMP_RATIO, 0.8); c.setParam(SQP_COMP_MAKEUP, 0.5) }
+    print("dry            rms", db(dry.rmsL))
+    print("comp makeup 0  rms", db(comp0.rmsL), String(format: " GR %.1f dB  in %.1f  out %.1f", comp0.gr, comp0.inDb, comp0.outDb))
+    print("comp makeup 12 rms", db(comp12.rmsL), String(format: " GR %.1f dB  in %.1f  out %.1f", comp12.gr, comp12.inDb, comp12.outDb))
+    let mono = run { c in c.setParam(Part.bass1.mixParam(SQM_DELAY), 0.8); c.setParam(SQP_DLY_SPREAD, 0); c.setParam(SQP_DLY_FB, 0.6) }
+    let pp = run { c in c.setParam(Part.bass1.mixParam(SQM_DELAY), 0.8); c.setParam(SQP_DLY_PINGPONG, 1); c.setParam(SQP_DLY_FB, 0.6) }
+    let free = run { c in c.setParam(Part.bass1.mixParam(SQM_DELAY), 0.8); c.setParam(SQP_DLY_MODE, 1); c.setParam(SQP_DLY_FB, 0.95); c.setParam(SQP_DLY_DRIVE, 1); c.setParam(SQP_DLY_MOD, 1); c.setParam(SQP_DLY_HICUT, 0.3); c.setParam(SQP_DLY_LOWCUT, 0.6); c.setParam(SQP_DLY_DUCK, 1) }
+    print(String(format: "delay normal   L/R corr %.2f", mono.corr))
+    print(String(format: "delay pingpong L/R corr %.2f  rmsL %@ rmsR %@", pp.corr, db(pp.rmsL), db(pp.rmsR)))
+    print(String(format: "delay extreme (free, fb .95, drive, mod, filters, duck) finite=%@ rms %@", (free.rmsL.isFinite && free.rmsR.isFinite) ? "yes" : "NO", db(free.rmsL)))
+}
