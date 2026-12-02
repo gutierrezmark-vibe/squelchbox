@@ -247,6 +247,12 @@ struct SQEngine {
     float peak[SQ_NSEC + 1][2];
     float compGRdb;
     int compTarget;
+    // LFOs
+    float mod[SQ_NPARAM];          // per-parameter modulation offset (normalised)
+    double lfoPh[SQ_NLFO];
+    float lfoVal[SQ_NLFO], lfoRndA[SQ_NLFO], lfoRndB[SQ_NLFO];
+    long lfoCycle[SQ_NLFO];
+    int lfoCount;
     SQStatus status;
 };
 
@@ -272,7 +278,10 @@ int sq_drain_midi(SQEngine *e, SQMidiOut *out, int max) {
 
 void sq_set_midi_out(SQEngine *e, int notesOn, int clockOn) { e->midiNotes = notesOn; e->midiClock = clockOn; }
 
-static inline float P(SQEngine *e, int id) { return e->st.param[id]; }
+static inline float P(SQEngine *e, int id) {
+    float v = e->st.param[id] + e->mod[id];
+    return v < 0.f ? 0.f : (v > 1.f ? 1.f : v);
+}
 static inline int PI_(SQEngine *e, int id) {
     const SQParamInfo *pi = sq_param_info(id);
     if (pi->steps <= 1) return P(e, id) > 0.5f;
@@ -318,6 +327,9 @@ void sq_reset_runtime(SQEngine *e) {
     memset(e->dHP, 0, sizeof e->dHP); memset(e->dLP, 0, sizeof e->dLP);
     e->dLfo = 0; e->duckEnv = 0; e->dlyPeak = 0;
     e->cInMax = -120.f; e->cGRmin = 0.f; e->compTarget = -1;
+    memset(e->mod, 0, sizeof e->mod);
+    for (int k = 0; k < SQ_NLFO; k++) { e->lfoPh[k] = 0; e->lfoVal[k] = 0; e->lfoRndA[k] = 0; e->lfoRndB[k] = 0; e->lfoCycle[k] = -1; }
+    e->lfoCount = 0;
     e->tickCount = 0; e->firstTick = 0; e->samplesSinceTick = 0; e->spt = 0;
     memset(e->peak, 0, sizeof e->peak);
 }
@@ -988,6 +1000,57 @@ static inline float dly_read(const float *buf, int len, int w, float delay) {
     return buf[i0] * (1.f - fr) + buf[i1] * fr;
 }
 
+// ---------------- LFOs ----------------
+// Tempo-synced LFOs lock to the song position while the internal clock runs, so they restart identically on every play.
+static void lfo_update(SQEngine *e, int nsamples) {
+    memset(e->mod, 0, sizeof e->mod);
+    for (int k = 0; k < SQ_NLFO; k++) {
+        const float *pr = &e->st.param[SQP_LFO1 + k * SQL_STRIDE];     // raw values: LFOs are not modulated
+        int wave = (int)lrintf(pr[SQL_WAVE] * 6.f);
+        int sync = pr[SQL_SYNC] > 0.5f;
+        float depth = (pr[SQL_DEPTH] - 0.5f) * 2.f;
+        int dest = (int)lrintf(pr[SQL_DEST] * (float)SQ_NPARAM) - 1;
+        double ph; long cycle;
+        if (sync) {
+            double period = sq_lfo_div_steps((int)lrintf(pr[SQL_DIV] * (SQ_NLFODIV - 1)));
+            if (e->playing && !e->extSync) {
+                double pos = (double)e->gs - e->stepCounter / e->sps;   // song position in 16ths
+                double x = pos / period + pr[SQL_PHASE];
+                cycle = (long)floor(x); ph = x - floor(x);
+                e->lfoPh[k] = ph;
+            } else {
+                e->lfoPh[k] += (double)nsamples / (period * e->sps);
+                cycle = e->lfoCycle[k] + (e->lfoPh[k] >= 1.0);
+                e->lfoPh[k] -= floor(e->lfoPh[k]);
+                ph = e->lfoPh[k] + pr[SQL_PHASE]; ph -= floor(ph);
+            }
+        } else {
+            double hz = 0.02 * pow(1000.0, pr[SQL_RATE]);
+            e->lfoPh[k] += (double)nsamples * hz / e->sr;
+            cycle = e->lfoCycle[k] + (e->lfoPh[k] >= 1.0);
+            e->lfoPh[k] -= floor(e->lfoPh[k]);
+            ph = e->lfoPh[k] + pr[SQL_PHASE]; ph -= floor(ph);
+        }
+        if (cycle != e->lfoCycle[k]) {                     // new cycle: next random value
+            e->lfoCycle[k] = cycle;
+            e->lfoRndA[k] = e->lfoRndB[k];
+            e->lfoRndB[k] = rnd(&e->rng);
+        }
+        float t = (float)ph, v;
+        switch (wave) {
+            case 0: v = sinf(TWO_PI_F * t); break;
+            case 1: v = t < 0.25f ? 4.f * t : (t < 0.75f ? 2.f - 4.f * t : 4.f * t - 4.f); break;
+            case 2: v = 2.f * t - 1.f; break;
+            case 3: v = 1.f - 2.f * t; break;
+            case 4: v = t < 0.5f ? 1.f : -1.f; break;
+            case 5: v = e->lfoRndB[k]; break;
+            default: { float s = t * t * (3.f - 2.f * t); v = e->lfoRndA[k] + (e->lfoRndB[k] - e->lfoRndA[k]) * s; } break;
+        }
+        e->lfoVal[k] = v;
+        if (dest >= 0 && dest < SQ_NPARAM && sq_param_modulatable(dest)) e->mod[dest] += v * depth * 0.5f;
+    }
+}
+
 // ---------------- render ----------------
 void sq_get_status(SQEngine *e, SQStatus *out) { *out = e->status; }
 
@@ -1062,6 +1125,7 @@ void sq_render(SQEngine *e, float *L, float *R, int frames) {
     float blockPeak[SQ_NSEC + 1][2]; memset(blockPeak, 0, sizeof blockPeak);
 
     for (int n = 0; n < frames; n++) {
+        if (++e->lfoCount >= 32) { lfo_update(e, e->lfoCount); e->lfoCount = 0; }
         if (e->playing && !e->extSync) {
             if (e->stepCounter <= 0) { do_step(e); e->stepCounter += e->sps; }
             e->stepCounter -= 1.0;
@@ -1156,5 +1220,6 @@ void sq_render(SQEngine *e, float *L, float *R, int frames) {
     st->compTarget = e->compTarget;
     st->dlyPeak = e->dlyPeak;
     st->dlyTimeMs = (float)(e->dTime / e->sr * 1000.0);
+    for (int k = 0; k < SQ_NLFO; k++) st->lfoVal[k] = e->lfoVal[k];
     st->pcfEnv = e->pcfEnv; st->bpm = s->bpm; st->extSync = e->extSync; st->songLen = s->songLen;
 }

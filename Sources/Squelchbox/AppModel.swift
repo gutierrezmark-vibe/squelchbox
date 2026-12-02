@@ -19,6 +19,7 @@ final class ParamBox: ObservableObject, Identifiable {
         value = model.core.param(id)
     }
     func set(_ v: Float) {
+        if id >= SQP_LFO1 && id < SQP_LFO1 + Int(SQ_NLFO) * SQL_STRIDE { model.objectWillChange.send() }
         let c = max(0, min(1, v))
         let q = steps > 1 ? (c * Float(steps - 1)).rounded() / Float(steps - 1) : c
         if q != value { value = q; model.core.setParam(id, q); model.dirty = true }
@@ -46,6 +47,7 @@ final class Playhead: ObservableObject {
     @Published var inHistory = [Float](repeating: -120, count: 120)
     @Published var dlyPeak: Float = 0
     @Published var dlyMs: Float = 0
+    @Published var lfo: [Float] = [0, 0]
     @Published var pcfEnv: Float = 0
     @Published var midiActivity = false
     @Published var bpm: Double = 130
@@ -127,6 +129,8 @@ final class AppModel: ObservableObject {
         case 80..<104: sec = Part(rawValue: (id - 80) / 6)!.short + " "
         case SQP_COMP_THRESH...SQP_COMP_MASTER, SQP_COMP_MAKEUP...SQP_COMP_RELEASE: sec = "Comp "
         case SQP_DLY_ON...SQP_DLY_PAN, SQP_DLY_MODE...SQP_DLY_DUCK: sec = "Delay "
+        case SQP_LFO1..<SQP_LFO2: sec = "LFO1 "
+        case SQP_LFO2..<(SQP_LFO1 + Int(SQ_NLFO) * SQL_STRIDE): sec = "LFO2 "
         default: sec = ""
         }
         return sec + params[id].name
@@ -157,6 +161,8 @@ final class AppModel: ObservableObject {
         ph.inHistory.removeFirst(); ph.inHistory.append(s.compInDb)
         ph.dlyPeak = s.dlyPeak
         ph.dlyMs = s.dlyTimeMs
+        let lv = [s.lfoVal.0, s.lfoVal.1]
+        if lv != ph.lfo { ph.lfo = lv }
         ph.pcfEnv = s.pcfEnv
         let act = midi.releaseStaleTouches()
         if act != ph.midiActivity { ph.midiActivity = act }
@@ -366,6 +372,21 @@ final class AppModel: ObservableObject {
         if on { for s in Part.allCases { params[s.mixParam(SQM_COMP)].set(0) }; params[SQP_COMP_ON].set(1) }
         params[SQP_COMP_MASTER].set(on ? 1 : 0)
     }
+
+    // MARK: LFOs
+
+    func lfoParam(_ k: Int, _ off: Int) -> Int { SQP_LFO1 + k * SQL_STRIDE + off }
+    func lfoDest(_ k: Int) -> Int? { let d = params[lfoParam(k, SQL_DEST)].discrete - 1; return d >= 0 ? d : nil }
+    func lfoDepth(_ k: Int) -> Float { (params[lfoParam(k, SQL_DEPTH)].value - 0.5) * 2 }
+    /// LFOs routed to a parameter, as (index, bipolar depth).
+    func lfoSources(for id: Int) -> [(Int, Float)] { (0..<Int(SQ_NLFO)).compactMap { lfoDest($0) == id ? ($0, lfoDepth($0)) : nil } }
+    func isModulatable(_ id: Int) -> Bool { sq_param_modulatable(Int32(id)) != 0 }
+    func assignLFO(_ k: Int, to id: Int) {
+        params[lfoParam(k, SQL_DEST)].setDiscrete(id + 1)
+        if abs(lfoDepth(k)) < 0.05 { params[lfoParam(k, SQL_DEPTH)].set(0.75) }
+        flash("LFO \(k + 1) → \(paramLabel(id))")
+    }
+    func clearLFO(_ k: Int) { params[lfoParam(k, SQL_DEST)].setDiscrete(0) }
 
     // MARK: MIDI learn / automation
 

@@ -122,6 +122,7 @@ struct FXRack: View {
             }
             CompressorPanel(ph: ph)
             DelayPanel(ph: ph)
+            LFOPanel(ph: ph)
         }
     }
 }

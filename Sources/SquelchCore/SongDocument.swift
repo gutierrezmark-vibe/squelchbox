@@ -1,4 +1,5 @@
 import Foundation
+import SQDSP
 
 /// Native song file (.sqbox): JSON, human readable, versioned.
 public struct SongDocument: Codable {
@@ -6,7 +7,9 @@ public struct SongDocument: Codable {
     public struct AutoEvent: Codable { public var bar: Int; public var step: Int; public var param: Int; public var value: Int }
 
     public var format = "squelchbox-song"
-    public var version = 1
+    /// 1 = original; 2 = LFO parameters (ids 144+) are meaningful. Version-1 files keep LFO defaults on load.
+    public static let currentVersion = 2
+    public var version = SongDocument.currentVersion
     public var title: String = "Untitled"
     public var bpm: Double = 130
     public var params: [Float] = []
@@ -60,7 +63,8 @@ public struct SongDocument: Codable {
     public func apply(to c: SQCore) {
         c.resetSong()
         c.bpm = bpm
-        for (i, v) in params.enumerated() where i < SQCore.paramCount { c.setParam(i, v) }
+        let limit = version >= 2 ? SQCore.paramCount : min(SQCore.paramCount, Int(SQP_LFO1))
+        for (i, v) in params.enumerated() where i < limit { c.setParam(i, v) }
         for (s, pats) in synth.prefix(2).enumerated() { for (i, p) in pats.prefix(32).enumerated() { c.setSynthPattern(s, i, p) } }
         for (m, pats) in drums.prefix(2).enumerated() { for (i, p) in pats.prefix(32).enumerated() { c.setDrumPattern(m, i, p) } }
         for (sec, p) in currentPattern.prefix(4).enumerated() { c.setCurrentPatternDirect(sec, p) }

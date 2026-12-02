@@ -78,6 +78,16 @@ static void init_info(void) {
     def(SQP_DLY_RATE, "Rate", 0.3f, 0);               // 0.05 * 160^v Hz
     def(SQP_DLY_RETURN, "Return", 0.6667f, 0);        // x1.5 -> 1.0 at default
     def(SQP_DLY_DUCK, "Duck", 0.0f, 0);
+    for (int k = 0; k < SQ_NLFO; k++) {
+        int bse = SQP_LFO1 + k * SQL_STRIDE;
+        def(bse + SQL_WAVE, "Wave", 0, 7);
+        def(bse + SQL_SYNC, "Sync", 1, 2);
+        def(bse + SQL_DIV, "Division", (k == 0 ? 10.f : 5.f) / (SQ_NLFODIV - 1), SQ_NLFODIV);
+        def(bse + SQL_RATE, "Rate", 0.566f, 0);
+        def(bse + SQL_DEPTH, "Depth", 0.75f, 0);
+        def(bse + SQL_DEST, "Destination", 0, SQ_NPARAM + 1);
+        def(bse + SQL_PHASE, "Phase", 0, 0);
+    }
     g_init = 1;
 }
 
@@ -95,4 +105,17 @@ int sq_quantize(int note, int root, uint16_t mask) {
         if (mask & (1u << (((up - root) % 12 + 12) % 12))) return up;
     }
     return note;
+}
+
+static const float kDivSteps[SQ_NLFODIV] = { 0.5f, 2.f / 3.f, 1.f, 4.f / 3.f, 2.f, 3.f, 8.f / 3.f, 4.f, 6.f, 8.f, 16.f, 32.f, 64.f, 128.f };
+static const char *kDivNames[SQ_NLFODIV] = { "1/32", "1/16T", "1/16", "1/8T", "1/8", "1/8.", "1/4T", "1/4", "1/4.", "1/2", "1 BAR", "2 BARS", "4 BARS", "8 BARS" };
+float sq_lfo_div_steps(int i) { return kDivSteps[i < 0 ? 0 : (i >= SQ_NLFODIV ? SQ_NLFODIV - 1 : i)]; }
+const char *sq_lfo_div_name(int i) { return kDivNames[i < 0 ? 0 : (i >= SQ_NLFODIV ? SQ_NLFODIV - 1 : i)]; }
+
+int sq_param_modulatable(int id) {
+    const SQParamInfo *p = sq_param_info(id);
+    if (!p->used || p->steps != 0) return 0;               // continuous knobs only
+    if (id == SQP_MASTER || id == SQP_SHUFFLE) return 0;
+    if (id >= SQP_LFO1 && id < SQP_LFO1 + SQ_NLFO * SQL_STRIDE) return 0;
+    return 1;
 }

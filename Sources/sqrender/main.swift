@@ -138,3 +138,34 @@ if CommandLine.arguments.contains("--fxtest") {
     print(String(format: "delay pingpong L/R corr %.2f  rmsL %@ rmsR %@", pp.corr, db(pp.rmsL), db(pp.rmsR)))
     print(String(format: "delay extreme (free, fb .95, drive, mod, filters, duck) finite=%@ rms %@", (free.rmsL.isFinite && free.rmsR.isFinite) ? "yes" : "NO", db(free.rmsL)))
 }
+
+// ---- LFO check: square LFO at 1/4 on BL2's mixer level must gate the level beat by beat ----
+if CommandLine.arguments.contains("--lfotest") {
+    let c = SQCore(sampleRate: 48_000)
+    var p = SynthPattern()
+    for i in 0..<16 { p.flags[i] = [.slide]; p.pitch[i] = 0 }        // one sustained drone note
+    c.setSynthPattern(1, 0, p)
+    c.setParam(SQP_DLY_ON, 0)
+    c.setParam(SQP_S2 + SQS_DECAY, 1); c.setParam(SQP_S2 + SQS_CUTOFF, 0.6)
+    let b = SQP_LFO1
+    c.setDiscrete(b + SQL_WAVE, 4)                                    // square
+    c.setDiscrete(b + SQL_DIV, 7)                                     // 1/4
+    c.setDiscrete(b + SQL_DEST, Part.bass2.mixParam(SQM_LEVEL) + 1)
+    c.setParam(b + SQL_DEPTH, 1.0)
+    c.bpm = 120
+    c.play()
+    let sr = 48_000, beat = sr / 2, n = beat * 8
+    let l = UnsafeMutablePointer<Float>.allocate(capacity: n), r = UnsafeMutablePointer<Float>.allocate(capacity: n)
+    var off = 0
+    while off < n { c.render(left: l + off, right: r + off, frames: 256); off += 256 }
+    var rows: [String] = []
+    for q in 0..<8 {               // RMS of each half-beat window
+        for h in 0..<2 {
+            let s = q * beat + h * beat / 2
+            var e = 0.0; for i in s..<(s + beat / 2) { e += Double(l[i] * l[i]) }
+            rows.append(String(format: "%.0f", 20 * log10(max(1e-9, (e / Double(beat / 2)).squareRoot()))))
+        }
+    }
+    print("LFO square 1/4 on BL2 level, RMS per 1/8 (dB):", rows.joined(separator: " "))
+    print("lfo1 value now:", c.status().lfoVal.0)
+}

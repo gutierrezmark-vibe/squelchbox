@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import SquelchCore
+import SQDSP
 
 enum Theme {
     static let bg = Color(red: 0.075, green: 0.078, blue: 0.09)
@@ -45,6 +46,9 @@ struct Knob: View {
                 Rectangle().fill(Theme.text).frame(width: 2, height: size * 0.28)
                     .offset(y: -size * 0.2)
                     .rotationEffect(.degrees(-135 + Double(box.value) * 270))
+                if !model.lfoSources(for: box.id).isEmpty {
+                    ModRing(id: box.id, base: box.value, size: size, ph: model.playhead)
+                }
                 if model.learnParam == box.id {
                     Circle().stroke(Color.yellow, lineWidth: 2).padding(-3)
                 }
@@ -84,6 +88,13 @@ struct ParamMenu: View {
     @EnvironmentObject var model: AppModel
     var body: some View {
         Button("MIDI Learn") { model.startLearn(id) }
+        if model.isModulatable(id) {
+            Divider()
+            ForEach(0..<Int(SQ_NLFO), id: \.self) { k in
+                if model.lfoDest(k) == id { Button("Remove LFO \(k + 1)") { model.clearLFO(k) } }
+                else { Button("Modulate with LFO \(k + 1)") { model.assignLFO(k, to: id) } }
+            }
+        }
         if let m = model.midi.mappingDescription(for: id) { Button("Remove MIDI Mapping (\(m))") { model.clearMapping(id) } }
         Divider()
         Button("Reset to Default") { model.p(id).set(model.p(id).def) }
@@ -210,4 +221,29 @@ struct PanelBox<Content: View>: View {
 final class Box<T>: ObservableObject {
     @Published var v: T
     init(_ v: T) { self.v = v }
+}
+
+
+/// Live modulation display on a knob: a thin arc from the set value to the modulated value, and a dot at the modulated value.
+struct ModRing: View {
+    let id: Int
+    let base: Float
+    let size: CGFloat
+    @ObservedObject var ph: Playhead
+    @EnvironmentObject var model: AppModel
+    var body: some View {
+        let srcs = model.lfoSources(for: id)
+        let eff = max(0, min(1, base + srcs.reduce(0) { $0 + ph.lfo[$1.0] * $1.1 * 0.5 }))
+        let color = LFOPanel.colors[srcs.first?.0 ?? 0]
+        let lo = CGFloat(min(base, eff)) * 0.75, hi = CGFloat(max(base, eff)) * 0.75
+        ZStack {
+            Circle().trim(from: lo, to: max(lo + 0.002, hi))
+                .stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(135)).padding(-1.5)
+            Circle().fill(color).frame(width: 5, height: 5)
+                .offset(y: -(size / 2 + 1.5))
+                .rotationEffect(.degrees(-135 + Double(eff) * 270))
+        }
+        .allowsHitTesting(false)
+    }
 }

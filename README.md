@@ -26,6 +26,10 @@ Needs only the Xcode Command Line Tools (Swift 6.x, macOS 14+).
 - **Delay** (send): tempo-synced (steps × 1/16, 1/8 triplet or dotted 1/16) or free time up to 2 s, ping-pong, stereo
   spread, low cut / high cut and drive inside the feedback loop, tape-style modulation (depth + rate), ducking under
   the dry signal, return level and pan. An echo timeline shows every repeat and its level per channel.
+- **Two LFOs**, each routable to any continuous knob (synth, drums, mixer, effects): pick a destination in the LFO
+  panel or right-click a knob → *Modulate with LFO*. Sine, triangle, ramps, square, sample & hold, smooth random;
+  tempo-synced (1/32 to 8 bars, triplets, dotted; locked to the song position) or free 0.02–20 Hz; bipolar depth and
+  phase. Modulated knobs show a live ring.
 - **Song mode**: record pattern changes and knob moves in real time; arranger grid; loop; insert/delete bars.
 - Undo/redo, copy/paste patterns, shift, transpose, random/alter (mutate), session autosave.
 

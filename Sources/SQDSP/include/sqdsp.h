@@ -66,7 +66,19 @@ enum {
     SQP_DLY_MS, SQP_DLY_DOTTED, SQP_DLY_PINGPONG, SQP_DLY_SPREAD,
     SQP_DLY_LOWCUT, SQP_DLY_HICUT, SQP_DLY_DRIVE, SQP_DLY_MOD, SQP_DLY_RATE,
     SQP_DLY_RETURN, SQP_DLY_DUCK,   // 132..143
+
+    // two LFOs: base + k*SQL_STRIDE + offset
+    SQP_LFO1 = 144, SQP_LFO2 = 151, SQL_STRIDE = 7,
+    SQL_WAVE = 0,    // 0 sine, 1 triangle, 2 ramp up, 3 ramp down, 4 square, 5 sample & hold, 6 smooth random
+    SQL_SYNC,        // 1 = tempo sync
+    SQL_DIV,         // sync division index (see sq_lfo_div_steps)
+    SQL_RATE,        // free rate 0.02 * 1000^v Hz
+    SQL_DEPTH,       // bipolar, 0.5 = none
+    SQL_DEST,        // destination param id + 1 (0 = none), 161 steps
+    SQL_PHASE,       // phase offset
 };
+#define SQ_NLFO 2
+#define SQ_NLFODIV 14
 
 typedef struct {
     const char *name;     // short label
@@ -113,6 +125,7 @@ typedef struct {
     int compTarget;           // -1 none, 0..3 section, 4 master
     float dlyPeak;            // delay return peak (linear)
     float dlyTimeMs;          // current left delay time
+    float lfoVal[SQ_NLFO];    // current LFO outputs, -1..1
     float pcfEnv;
     double bpm;
     int extSync;
@@ -158,6 +171,11 @@ void sq_set_midi_out(SQEngine *e, int notesOn, int clockOn);
 
 // scale helpers
 int sq_quantize(int note, int root, uint16_t mask);
+
+// LFO helpers
+float sq_lfo_div_steps(int idx);            // period of a sync division in 16th steps
+const char *sq_lfo_div_name(int idx);
+int sq_param_modulatable(int id);           // 1 if an LFO may target this parameter
 
 // PCF preset pattern access (for UI drawing): returns length in 32nds and fills levels (0 = no trigger)
 int sq_pcf_pattern(int idx, float *levels, float *attacks, int max);
